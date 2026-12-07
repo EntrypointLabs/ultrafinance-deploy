@@ -1,0 +1,12 @@
+# Serves the local dev token issuer's public keys at http://localhost:8090/.well-known/jwks.json.
+# The file is .dev/issuer/jwks.json, written by `make dev-issuer`; its private key never enters a container.
+# This container also holds the network routing, vendoring and wallet share (see docker-compose.yml).
+{
+	admin off
+	auto_https off
+}
+
+:8090 {
+	root * /srv
+	file_server
+}

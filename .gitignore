@@ -1,0 +1,14 @@
+# The local stack's secrets and generated keys; .env.example is the committed template.
+.env
+.env.*
+!.env.example
+.dev/
+.DS_Store
+
+# Each service folder is its own git repo.
+/Ultrafinance-routing-service/
+/ultrafinance-frontend/
+/ultrafinance-kit/
+/ultrafinance-vendoring-service/
+/ultrafinance-wallet-service/
+.claude/settings.local.json
