@@ -5,6 +5,9 @@
 # The upstreams listen inside the ultrafinance gateway container, reached on the edge network by its alias.
 
 (uf_proxy) {
+	request_body {
+		max_size 2MB
+	}
 	reverse_proxy ultrafinance-gateway:{args[0]} {
 		header_up X-Forwarded-For {client_ip}
 		lb_try_duration 10s
@@ -24,7 +27,7 @@
 api.ultrafinance.xyz {
 	import uf_headers
 
-	@internal path /internal/*
+	@internal path /internal /internal/*
 	respond @internal 404
 
 	@routing path /v1/venues /v1/ws /v1/jupiter/* /v1/phoenix/* /v1/world/* /v1/hyperliquid/* /v1/jupiter_pm/*
