@@ -131,7 +131,7 @@ jobs:
         run: |
           umask 077
           jq -rn --argjson v "$VARS_JSON" --argjson s "$SECRETS_JSON" -f deploy/env-from-github.jq > .env
-          printf 'UF_IMAGE_REGISTRY=%s\nUF_IMAGE_TAG=%s\n' "${REGISTRY,,}" "$TAG" >> .env
+          printf 'UF_IMAGE_REGISTRY=%s\nUF_IMAGE_TAG=%s\nSERVICE_VERSION=%s\n' "${REGISTRY,,}" "$TAG" "$TAG" >> .env
           mkdir -p .dev/issuer .dev/minio/certs .dev/minio/ca
           printf '%s\n' "$DEV_ISSUER_JWKS" > .dev/issuer/jwks.json
           printf '%s\n' "$MINIO_TLS_CERT" > .dev/minio/certs/public.crt
@@ -170,8 +170,11 @@ jobs:
             export DOCKER_CONFIG=\$PWD/.docker-ghcr
             trap 'rm -rf \"\$DOCKER_CONFIG\"' EXIT
             docker login ghcr.io -u '$GHCR_USER' --password-stdin >/dev/null
-            docker compose -f docker-compose.yml -f deploy/compose.vps.yml pull --quiet
-            docker compose -f docker-compose.yml -f deploy/compose.vps.yml up -d --remove-orphans"
+            compose() { docker compose -f docker-compose.yml -f deploy/compose.vps.yml \"\$@\"; }
+            compose pull --quiet
+            compose up -d --wait postgres-business postgres-routing redis-data redis-business minio
+            for m in migrate-vendoring migrate-wallet migrate-routing; do compose run --rm -T --no-deps \$m; done
+            compose up -d --remove-orphans"
 
       - name: Wait for every service to answer
         id: wait
@@ -194,6 +197,7 @@ jobs:
           # shellcheck disable=SC2029
           ssh vps "set -e
             sites=/opt/membrs/caddy/sites
+            rm -f '$DEPLOY_DIR/ultrafinance.caddy.previous'
             if [ -f \$sites/ultrafinance.caddy ]; then cp \$sites/ultrafinance.caddy '$DEPLOY_DIR/ultrafinance.caddy.previous'; fi
             cp '$DEPLOY_DIR/deploy/ultrafinance.caddy' \$sites/ultrafinance.caddy
             if ! docker exec membrs-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
