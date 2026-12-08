@@ -28,7 +28,9 @@ api.ultrafinance.xyz {
 	import uf_headers
 
 	@internal path /internal /internal/*
-	respond @internal 404
+	handle @internal {
+		respond 404
+	}
 
 	@routing path /v1/venues /v1/ws /v1/jupiter/* /v1/phoenix/* /v1/world/* /v1/hyperliquid/* /v1/jupiter_pm/*
 	handle @routing {
