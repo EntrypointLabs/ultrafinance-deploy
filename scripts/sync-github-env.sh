@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Pushes the VPS settings to the deploy repo on GitHub: .env.example, then .env, then deploy/vps.env, later files winning.
 # Secrets become Actions secrets and the rest Actions variables; the dev issuer JWKS and MinIO TLS files go as DEPLOY_*.
-# Usage: ./scripts/sync-github-env.sh [--dry-run] [owner/repo]. Prints names and their class, never values.
+# Usage: ./scripts/sync-github-env.sh [--dry-run] [owner/repo [NAME...]]; NAMEs push only those. Never prints values.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 dry=false
 if [[ ${1:-} == --dry-run ]]; then dry=true; shift; fi
 repo=${1:-EntrypointLabs/ultrafinance-deploy}
+shift || true
+only=" $* "
 secret_name='(PASSWORD|SECRET|TOKEN|PRIVATE|HMAC|SEAL|DSN|CREDENTIAL|_KEY$|_KEY_|_KEYS$)'
 secret_value='(api[-_]?key=|apikey=|token=|://[^/@]+:[^/@]+@)'
 
@@ -37,6 +39,7 @@ skipped=()
 while IFS= read -r line; do
   name=${line%%=*}
   value=${line#*=}
+  if [[ $only != "  " && $only != *" $name "* ]]; then continue; fi
   if [[ -z $value ]]; then skipped+=("$name"); continue; fi
   if [[ $value == *"'"* ]]; then echo "refusing $name: value contains a single quote" >&2; exit 1; fi
   lower=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')
@@ -47,6 +50,7 @@ while IFS= read -r line; do
   fi
 done < <(merged .env.example .env deploy/vps.env)
 
+if [[ $only != "  " ]]; then exit 0; fi
 put variable DEPLOY_DEV_ISSUER_JWKS "$(cat .dev/issuer/jwks.json)"
 put variable DEPLOY_MINIO_TLS_CERT "$(cat .dev/minio/certs/public.crt)"
 put variable DEPLOY_MINIO_CA_CERT "$(cat .dev/minio/ca/ca.crt)"
