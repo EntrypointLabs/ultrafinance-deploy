@@ -207,6 +207,13 @@ jobs:
             fi
             docker exec membrs-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
 
+      - name: Remove older UltraFinance images
+        if: steps.wait.outcome == 'success'
+        run: |
+          # shellcheck disable=SC2029
+          ssh vps "docker images --format '{{.Repository}}:{{.Tag}}' | grep '^${REGISTRY,,}/ultrafinance-' \
+            | grep -v ':$TAG\$' | xargs -r docker rmi >/dev/null 2>&1 || true"
+
       - name: Fail when a service never answered
         if: steps.wait.outcome == 'failure'
         run: |
