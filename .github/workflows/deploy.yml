@@ -174,6 +174,8 @@ jobs:
             docker compose -f docker-compose.yml -f deploy/compose.vps.yml up -d --remove-orphans"
 
       - name: Wait for every service to answer
+        id: wait
+        continue-on-error: true
         run: |
           ssh vps 'for port in 8080 8081 8082; do
             for i in $(seq 1 60); do
@@ -200,6 +202,12 @@ jobs:
               exit 1
             fi
             docker exec membrs-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
+
+      - name: Fail when a service never answered
+        if: steps.wait.outcome == 'failure'
+        run: |
+          echo "::error::A service never became healthy; the edge site is published for the others. See the wait step."
+          exit 1
 
       - name: Remove the SSH key
         if: always()
