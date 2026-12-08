@@ -98,3 +98,12 @@ The images are distroless and have no healthcheck command, so compose cannot wai
   The dev issuer signs ES256, which `AUTH_STAFF_ALGORITHMS` / `ROUTING_AUTH_USER_ALGORITHMS` (default `EdDSA,ES256`) accept. In production staff and user tokens are session JWTs from a separate Stytch B2B project used only for staff, signed RS256: set the issuer to `stytch.com/<project id>`, the JWKS URL to `https://api.stytch.com/v1/b2b/sessions/jwks/<project id>`, the `*_AUDIENCE` to the project id and the `*_ALGORITHMS` to `RS256`. RS256 is then accepted from that issuer only. The steps are in `ultrafinance-wallet-service/PRODUCTION.md` section 14.
 
 `.env` and `.dev/` are git-ignored and excluded from every Docker build context.
+
+## VPS deploy
+
+`.github/workflows/deploy.yml` builds routing, vendoring and wallet from the main branches into GHCR and runs the stack on the VPS with `deploy/compose.vps.yml`. It runs on a push to main here, on each Go repo's green main build (a `deploy` dispatch), or by hand.
+
+- **Resources:** the overlay caps every container so the whole stack uses at most 3 CPUs and about 5 GiB, half the VPS. It publishes no host ports.
+- **Traffic:** the VPS's shared edge Caddy (`/opt/membrs/caddy`) serves `deploy/ultrafinance.caddy`. `api.ultrafinance.xyz` splits `/v1` between routing, wallet and vendoring, and `mcp.ultrafinance.xyz/mcp` reaches vendoring's MCP. `/internal/*` is never public.
+- **Settings:** `./scripts/sync-github-env.sh` lays `deploy/vps.env` over `.env` and stores the result on the deploy repo, secrets as Actions secrets and the rest as variables. Empty values are skipped. Add `--dry-run` to list names only. The workflow turns them back into the VPS's `.env`.
+- **Setup by hand:** `KIT_TOKEN`, `DEPLOY_SSH_KEY`, `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` on the deploy repo, and `DEPLOY_DISPATCH_TOKEN` on each Go repo.

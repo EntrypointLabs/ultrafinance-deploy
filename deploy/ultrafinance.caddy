@@ -1,0 +1,60 @@
+# UltraFinance sites for the shared edge Caddy on the VPS: copied to /opt/membrs/caddy/sites/ by the deploy workflow.
+# api.ultrafinance.xyz splits /v1 by owner: routing (venues, markets, orders, the stream), wallet (balances, ledger,
+# movements, payouts, treasury, signatures), vendoring (everything else); mcp.ultrafinance.xyz/mcp is vendoring's MCP.
+# The upstreams listen inside the ultrafinance gateway container, reached on the edge network by its alias.
+
+(uf_proxy) {
+	reverse_proxy ultrafinance-gateway:{args[0]} {
+		header_up X-Forwarded-For {client_ip}
+		lb_try_duration 10s
+		lb_try_interval 500ms
+	}
+}
+
+(uf_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+api.ultrafinance.xyz {
+	import uf_headers
+
+	@internal path /internal/*
+	respond @internal 404
+
+	@routing path /v1/venues /v1/ws /v1/jupiter/* /v1/phoenix/* /v1/world/* /v1/hyperliquid/* /v1/jupiter_pm/*
+	handle @routing {
+		import uf_proxy 8080
+	}
+
+	@wallet path /v1/ledger/* /v1/movements /v1/movements/* /v1/payout-destinations /v1/payout-destinations/* /v1/payouts /v1/payouts/* /v1/referral-rewards /v1/referral-rewards/* /v1/signatures /v1/signatures/* /v1/treasury /v1/treasury/*
+	handle @wallet {
+		import uf_proxy 8082
+	}
+
+	@wallet_customer path_regexp ^/v1/customers/[^/]+/(balance|allocations|deallocations)(/.*)?$
+	handle @wallet_customer {
+		import uf_proxy 8082
+	}
+
+	handle {
+		import uf_proxy 8081
+	}
+}
+
+mcp.ultrafinance.xyz {
+	import uf_headers
+
+	handle /mcp {
+		rewrite * /v1/mcp
+		import uf_proxy 8081
+	}
+
+	handle {
+		respond 404
+	}
+}

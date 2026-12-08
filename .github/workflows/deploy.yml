@@ -1,0 +1,201 @@
+# Builds routing, vendoring and wallet from the main branches of the four Go repos, pushes them to GHCR, and runs the
+# stack on the VPS with deploy/compose.vps.yml. Runs on pushes to main here, on a "deploy" repository_dispatch from a
+# service repo's CI, or by hand.
+#
+# Repository settings this workflow needs (scripts/sync-github-env.sh writes all but the first five):
+#   secrets.KIT_TOKEN          read-only token (Contents: read) for the private kit, routing, vendoring and wallet repos.
+#   secrets.DEPLOY_SSH_KEY     private key of a deploy-only SSH key in the VPS user's authorized_keys.
+#   vars.DEPLOY_KNOWN_HOSTS    the VPS host keys (ssh-keyscan output).
+#   vars.DEPLOY_HOST           user@address of the VPS; while it is unset every run skips.
+#   vars.DEPLOY_DIR            optional, the stack's folder on the VPS; defaults to ultrafinance in the user's home.
+#   vars.DEPLOY_* / secrets.DEPLOY_MINIO_TLS_KEY   the dev issuer JWKS and MinIO TLS files.
+#   every other secret and variable becomes one line of the stack's .env.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  repository_dispatch:
+    types: [deploy]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/${{ github.repository_owner }}
+  TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.service }}
+    if: vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [Ultrafinance-routing-service, ultrafinance-vendoring-service, ultrafinance-wallet-service]
+    steps:
+      - name: Check out kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/ultrafinance-kit
+          token: ${{ secrets.KIT_TOKEN }}
+          path: ultrafinance-kit
+          persist-credentials: false
+      - name: Check out routing
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/Ultrafinance-routing-service
+          token: ${{ secrets.KIT_TOKEN }}
+          path: Ultrafinance-routing-service
+          persist-credentials: false
+      - name: Check out vendoring
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/ultrafinance-vendoring-service
+          token: ${{ secrets.KIT_TOKEN }}
+          path: ultrafinance-vendoring-service
+          persist-credentials: false
+      - name: Check out wallet
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/ultrafinance-wallet-service
+          token: ${{ secrets.KIT_TOKEN }}
+          path: ultrafinance-wallet-service
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Name the image
+        id: image
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: echo "name=$(echo "$SERVICE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.service }}/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ env.TAG }}
+          cache-from: type=gha,scope=${{ steps.image.outputs.name }}
+          cache-to: type=gha,mode=max,scope=${{ steps.image.outputs.name }}
+
+  deploy:
+    name: Deploy to the VPS
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || 'ultrafinance' }}
+    steps:
+      - name: Check out deploy files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write .env and the dev files
+        env:
+          VARS_JSON: ${{ toJSON(vars) }}
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+          DEV_ISSUER_JWKS: ${{ vars.DEPLOY_DEV_ISSUER_JWKS }}
+          MINIO_TLS_CERT: ${{ vars.DEPLOY_MINIO_TLS_CERT }}
+          MINIO_CA_CERT: ${{ vars.DEPLOY_MINIO_CA_CERT }}
+          MINIO_TLS_KEY: ${{ secrets.DEPLOY_MINIO_TLS_KEY }}
+        run: |
+          umask 077
+          jq -rn --argjson v "$VARS_JSON" --argjson s "$SECRETS_JSON" -f deploy/env-from-github.jq > .env
+          printf 'UF_IMAGE_REGISTRY=%s\nUF_IMAGE_TAG=%s\n' "$REGISTRY" "$TAG" >> .env
+          mkdir -p .dev/issuer .dev/minio/certs .dev/minio/ca
+          printf '%s\n' "$DEV_ISSUER_JWKS" > .dev/issuer/jwks.json
+          printf '%s\n' "$MINIO_TLS_CERT" > .dev/minio/certs/public.crt
+          printf '%s\n' "$MINIO_CA_CERT" > .dev/minio/ca/ca.crt
+          printf '%s\n' "$MINIO_TLS_KEY" > .dev/minio/certs/private.key
+          chmod 644 .dev/issuer/jwks.json .dev/minio/certs/public.crt .dev/minio/ca/ca.crt
+          echo "wrote $(wc -l < .env) settings"
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_deploy ~/.ssh/known_hosts
+          printf 'Host vps\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/id_deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
+            "${DEPLOY_HOST#*@}" "${DEPLOY_HOST%@*}" > ~/.ssh/config
+
+      - name: Copy files to the VPS
+        run: |
+          # shellcheck disable=SC2029
+          tar czf - docker-compose.yml deploy docker .env .dev \
+            | ssh vps "mkdir -p '$DEPLOY_DIR' && tar xzf - -C '$DEPLOY_DIR' && chmod 600 '$DEPLOY_DIR/.env' '$DEPLOY_DIR/.dev/minio/certs/private.key'"
+
+      - name: Pull and start the stack
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          # shellcheck disable=SC2029
+          printf '%s' "$GHCR_TOKEN" | ssh vps "set -e
+            cd '$DEPLOY_DIR'
+            export DOCKER_CONFIG=\$PWD/.docker-ghcr
+            trap 'rm -rf \"\$DOCKER_CONFIG\"' EXIT
+            docker login ghcr.io -u '$GHCR_USER' --password-stdin >/dev/null
+            docker compose -f docker-compose.yml -f deploy/compose.vps.yml pull --quiet
+            docker compose -f docker-compose.yml -f deploy/compose.vps.yml up -d --remove-orphans"
+
+      - name: Wait for every service to answer
+        run: |
+          ssh vps 'for port in 8080 8081 8082; do
+            for i in $(seq 1 60); do
+              if docker run --rm --network membrs-edge-production curlimages/curl:8.17.0 -fsS -o /dev/null "http://ultrafinance-gateway:$port/healthz"; then
+                echo "port $port healthy"; continue 2
+              fi
+              sleep 5
+            done
+            echo "port $port never became healthy" >&2
+            cd "$HOME/'"$DEPLOY_DIR"'" && docker compose -f docker-compose.yml -f deploy/compose.vps.yml logs --tail=80 routing vendoring wallet >&2
+            exit 1
+          done'
+
+      - name: Publish the edge Caddy site
+        run: |
+          # shellcheck disable=SC2029
+          ssh vps "set -e
+            sites=/opt/membrs/caddy/sites
+            if [ -f \$sites/ultrafinance.caddy ]; then cp \$sites/ultrafinance.caddy '$DEPLOY_DIR/ultrafinance.caddy.previous'; fi
+            cp '$DEPLOY_DIR/deploy/ultrafinance.caddy' \$sites/ultrafinance.caddy
+            if ! docker exec membrs-edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then
+              if [ -f '$DEPLOY_DIR/ultrafinance.caddy.previous' ]; then cp '$DEPLOY_DIR/ultrafinance.caddy.previous' \$sites/ultrafinance.caddy; else rm \$sites/ultrafinance.caddy; fi
+              echo 'the edge Caddy refused the site; the previous one is back' >&2
+              exit 1
+            fi
+            docker exec membrs-edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile"
+
+      - name: Remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

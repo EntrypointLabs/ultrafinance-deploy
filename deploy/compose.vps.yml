@@ -1,0 +1,140 @@
+# VPS overlay for docker-compose.yml: run with `docker compose -f docker-compose.yml -f deploy/compose.vps.yml up -d`.
+# Pulls prebuilt images from GHCR (UF_IMAGE_REGISTRY, UF_IMAGE_TAG), publishes no host ports, joins the shared edge
+# Caddy's network, and caps every container so the whole stack stays within half the VPS (3 of 6 CPUs, ~5.5 of 11 GiB).
+# Budget: CPUs 0.75+0.2+0.2+0.2+0.2+0.1+0.55+0.4+0.4 = 3.0; memory about 4.9 GiB, migrations run one at a time.
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-go-hardening: &go-hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+  tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+
+x-migrate-limits: &migrate-limits
+  <<: [*logging, *go-hardening]
+  build: !reset null
+  cpus: 0.5
+  mem_limit: 256m
+
+services:
+  postgres-routing:
+    <<: *logging
+    ports: !reset []
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "effective_cache_size=192MB", "-c", "max_connections=60"]
+    shm_size: 64m
+    cpus: 0.2
+    mem_limit: 384m
+    security_opt: ["no-new-privileges:true"]
+
+  postgres-business:
+    <<: *logging
+    ports: !reset []
+    command: ["postgres", "-c", "shared_buffers=384MB", "-c", "effective_cache_size=1GB", "-c", "work_mem=8MB",
+      "-c", "maintenance_work_mem=64MB", "-c", "max_connections=120"]
+    shm_size: 256m
+    cpus: 0.75
+    mem_limit: 1536m
+    security_opt: ["no-new-privileges:true"]
+
+  redis-data:
+    <<: *logging
+    ports: !reset []
+    command: ["redis-server", "--requirepass", "${ROUTING_REDIS_DATA_PASSWORD}", "--appendonly", "yes",
+      "--maxmemory", "200mb", "--maxmemory-policy", "allkeys-lru"]
+    cpus: 0.2
+    mem_limit: 320m
+    security_opt: ["no-new-privileges:true"]
+
+  # Idempotency keys and locks must never be evicted, so a full business Redis refuses writes instead.
+  redis-business:
+    <<: *logging
+    ports: !reset []
+    command: ["redis-server", "--requirepass", "${REDIS_BUSINESS_PASSWORD}", "--appendonly", "yes",
+      "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
+    cpus: 0.2
+    mem_limit: 320m
+    security_opt: ["no-new-privileges:true"]
+
+  minio:
+    <<: *logging
+    cpus: 0.2
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+
+  minio-setup:
+    <<: *logging
+    cpus: 0.2
+    mem_limit: 128m
+
+  migrate-vendoring:
+    <<: *migrate-limits
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-vendoring-service:${UF_IMAGE_TAG}
+
+  migrate-wallet:
+    <<: *migrate-limits
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-wallet-service:${UF_IMAGE_TAG}
+
+  migrate-routing:
+    <<: *migrate-limits
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-routing-service:${UF_IMAGE_TAG}
+
+  # Reached by the edge Caddy as ultrafinance-gateway:8080/8081/8082; the dev issuer JWKS stays inside on :8090.
+  gateway:
+    <<: *logging
+    ports: !reset []
+    networks:
+      default: {}
+      edge:
+        aliases: [ultrafinance-gateway]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=16m,noexec,nosuid"]
+    cpus: 0.1
+    mem_limit: 64m
+
+  vendoring:
+    <<: [*logging, *go-hardening]
+    build: !reset null
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-vendoring-service:${UF_IMAGE_TAG}
+    environment:
+      GOMEMLIMIT: 430MiB
+    cpus: 0.4
+    mem_limit: 512m
+
+  routing:
+    <<: [*logging, *go-hardening]
+    build: !reset null
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-routing-service:${UF_IMAGE_TAG}
+    environment:
+      GOMEMLIMIT: 650MiB
+    cpus: 0.55
+    mem_limit: 768m
+
+  wallet:
+    <<: [*logging, *go-hardening]
+    build: !reset null
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-wallet-service:${UF_IMAGE_TAG}
+    environment:
+      GOMEMLIMIT: 430MiB
+    cpus: 0.4
+    mem_limit: 512m
+
+  # The frontends are hosted elsewhere; the profile keeps them off the VPS.
+  platform:
+    profiles: [frontend]
+
+  web:
+    profiles: [frontend]
+
+networks:
+  edge:
+    external: true
+    name: ${UF_EDGE_NETWORK:-membrs-edge-production}
