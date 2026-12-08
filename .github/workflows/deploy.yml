@@ -8,7 +8,8 @@
 #   vars.DEPLOY_KNOWN_HOSTS    the VPS host keys (ssh-keyscan output).
 #   vars.DEPLOY_HOST           user@address of the VPS; while it is unset every run skips.
 #   vars.DEPLOY_DIR            optional, the stack's folder on the VPS; defaults to ultrafinance in the user's home.
-#   vars.DEPLOY_* / secrets.DEPLOY_MINIO_TLS_KEY   the dev issuer JWKS and MinIO TLS files.
+#   vars.DEPLOY_* / secrets.DEPLOY_MINIO_TLS_KEY   the dev issuer JWKS and MinIO TLS files; MinIO runs as another user, so
+#                              its files are world-readable and .dev itself is owner-only on the VPS.
 #   every other secret and variable becomes one line of the stack's .env.
 name: Deploy
 
@@ -136,7 +137,8 @@ jobs:
           printf '%s\n' "$MINIO_TLS_CERT" > .dev/minio/certs/public.crt
           printf '%s\n' "$MINIO_CA_CERT" > .dev/minio/ca/ca.crt
           printf '%s\n' "$MINIO_TLS_KEY" > .dev/minio/certs/private.key
-          chmod 644 .dev/issuer/jwks.json .dev/minio/certs/public.crt .dev/minio/ca/ca.crt
+          chmod 755 .dev/issuer .dev/minio .dev/minio/certs .dev/minio/ca
+          chmod 644 .dev/issuer/jwks.json .dev/minio/certs/* .dev/minio/ca/ca.crt
           echo "wrote $(wc -l < .env) settings"
 
       - name: Set up SSH
@@ -155,7 +157,7 @@ jobs:
         run: |
           # shellcheck disable=SC2029
           tar czf - docker-compose.yml deploy docker .env .dev \
-            | ssh vps "mkdir -p '$DEPLOY_DIR' && tar xzf - -C '$DEPLOY_DIR' && chmod 600 '$DEPLOY_DIR/.env' '$DEPLOY_DIR/.dev/minio/certs/private.key'"
+            | ssh vps "mkdir -p '$DEPLOY_DIR' && tar xzf - -C '$DEPLOY_DIR' && chmod 600 '$DEPLOY_DIR/.env' && chmod 700 '$DEPLOY_DIR/.dev'"
 
       - name: Pull and start the stack
         env:
