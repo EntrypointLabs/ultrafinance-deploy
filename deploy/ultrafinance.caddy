@@ -3,6 +3,7 @@
 # movements, payouts, treasury, signatures, fiat provider webhooks), vendoring (everything else); mcp.ultrafinance.xyz/mcp is vendoring's MCP,
 # and its /.well-known OAuth metadata and /oauth/* sign-in endpoints go to vendoring unchanged.
 # The upstreams listen inside the ultrafinance gateway container, reached on the edge network by its alias.
+# The staff routes (/admin) are never answered on the api host; mcp only passes /mcp and the OAuth paths.
 
 (uf_proxy) {
 	request_body {
@@ -39,7 +40,7 @@
 api.ultrafinance.xyz {
 	import uf_headers
 
-	@internal path /internal /internal/*
+	@internal path /internal /internal/* /admin /admin/*
 	handle @internal {
 		respond 404
 	}
