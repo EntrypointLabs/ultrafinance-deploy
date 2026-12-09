@@ -1,5 +1,5 @@
 # UltraFinance sites for the shared edge Caddy on the VPS: copied to /opt/membrs/caddy/sites/ by the deploy workflow.
-# api.ultrafinance.xyz splits /v1 by owner: routing (venues, markets, orders, the stream), wallet (balances, ledger,
+# api.ultrafinance.xyz splits /v1 by owner: routing (venues, markets, orders, routed orders, the stream), wallet (balances, ledger,
 # movements, payouts, treasury, signatures, fiat provider webhooks), vendoring (everything else); mcp.ultrafinance.xyz/mcp is vendoring's MCP,
 # and its /.well-known OAuth metadata and /oauth/* sign-in endpoints go to vendoring unchanged.
 # The upstreams listen inside the ultrafinance gateway container, reached on the edge network by its alias.
@@ -44,7 +44,7 @@ api.ultrafinance.xyz {
 		respond 404
 	}
 
-	@routing path /v1/venues /v1/ws /v1/jupiter/* /v1/phoenix/* /v1/world/* /v1/hyperliquid/* /v1/jupiter_pm/*
+	@routing path /v1/venues /v1/ws /v1/route/* /v1/jupiter/* /v1/phoenix/* /v1/world/* /v1/hyperliquid/* /v1/jupiter_pm/*
 	handle @routing {
 		import uf_proxy 8080
 	}
