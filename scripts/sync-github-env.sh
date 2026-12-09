@@ -27,6 +27,9 @@ merged() {
 put() {
   local kind=$1 name=$2 value=$3
   echo "$kind $name"
+  if [[ $kind == secret && $name != DEPLOY_* ]] && ! grep -q "STACK_SECRET_$name:" .github/workflows/deploy.yml; then
+    echo "warning: the deploy workflow does not pass $name; add STACK_SECRET_$name to its Write .env step" >&2
+  fi
   if $dry; then return; fi
   if [[ $kind == secret ]]; then
     gh secret set "$name" -R "$repo" --body "$value" >/dev/null

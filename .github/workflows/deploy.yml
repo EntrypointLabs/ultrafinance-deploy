@@ -10,7 +10,8 @@
 #   vars.DEPLOY_DIR            optional, the stack's folder on the VPS; defaults to ultrafinance in the user's home.
 #   vars.DEPLOY_* / secrets.DEPLOY_MINIO_TLS_KEY   the dev issuer JWKS and MinIO TLS files; MinIO runs as another user, so
 #                              its files are world-readable and .dev itself is owner-only on the VPS.
-#   every other secret and variable becomes one line of the stack's .env.
+#   every other variable, and each secret the "Write .env" step lists as STACK_SECRET_*, becomes one line of the .env;
+#                              a new secret the stack needs must be added to that list, or the deploy leaves it out.
 name: Deploy
 
 on:
@@ -123,14 +124,50 @@ jobs:
       - name: Write .env and the dev files
         env:
           VARS_JSON: ${{ toJSON(vars) }}
-          SECRETS_JSON: ${{ toJSON(secrets) }}
+          STACK_SECRET_API_KEY_LAST_USED_EVERY: ${{ secrets.API_KEY_LAST_USED_EVERY }}
+          STACK_SECRET_AUTH_LOCKOUT_KEY_FAILURES: ${{ secrets.AUTH_LOCKOUT_KEY_FAILURES }}
+          STACK_SECRET_BUSINESS_POSTGRES_SUPERUSER_PASSWORD: ${{ secrets.BUSINESS_POSTGRES_SUPERUSER_PASSWORD }}
+          STACK_SECRET_MINIO_KMS_SECRET_KEY: ${{ secrets.MINIO_KMS_SECRET_KEY }}
+          STACK_SECRET_REDIS_BUSINESS_PASSWORD: ${{ secrets.REDIS_BUSINESS_PASSWORD }}
+          STACK_SECRET_RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          STACK_SECRET_ROUTING_AUTH_SIGNING_KEY: ${{ secrets.ROUTING_AUTH_SIGNING_KEY }}
+          STACK_SECRET_ROUTING_AUTH_SIGNING_KEY_ID: ${{ secrets.ROUTING_AUTH_SIGNING_KEY_ID }}
+          STACK_SECRET_ROUTING_IDEMPOTENCY_HASH_KEY: ${{ secrets.ROUTING_IDEMPOTENCY_HASH_KEY }}
+          STACK_SECRET_ROUTING_JUPITER_API_KEY: ${{ secrets.ROUTING_JUPITER_API_KEY }}
+          STACK_SECRET_ROUTING_JUPITER_TOKENS: ${{ secrets.ROUTING_JUPITER_TOKENS }}
+          STACK_SECRET_ROUTING_POSTGRES_PASSWORD: ${{ secrets.ROUTING_POSTGRES_PASSWORD }}
+          STACK_SECRET_ROUTING_REDIS_DATA_PASSWORD: ${{ secrets.ROUTING_REDIS_DATA_PASSWORD }}
+          STACK_SECRET_ROUTING_SOLANA_MAX_TOKEN_ACCOUNTS: ${{ secrets.ROUTING_SOLANA_MAX_TOKEN_ACCOUNTS }}
+          STACK_SECRET_ROUTING_SOLANA_RPC_URL: ${{ secrets.ROUTING_SOLANA_RPC_URL }}
+          STACK_SECRET_ROUTING_WORLD_API_KEY: ${{ secrets.ROUTING_WORLD_API_KEY }}
+          STACK_SECRET_VENDORING_AUTH_SIGNING_KEY: ${{ secrets.VENDORING_AUTH_SIGNING_KEY }}
+          STACK_SECRET_VENDORING_AUTH_SIGNING_KEY_ID: ${{ secrets.VENDORING_AUTH_SIGNING_KEY_ID }}
+          STACK_SECRET_VENDORING_CUSTOMER_REF_HMAC_KEYS: ${{ secrets.VENDORING_CUSTOMER_REF_HMAC_KEYS }}
+          STACK_SECRET_VENDORING_CUSTOMER_REF_HMAC_VERSION: ${{ secrets.VENDORING_CUSTOMER_REF_HMAC_VERSION }}
+          STACK_SECRET_VENDORING_POSTGRES_PASSWORD: ${{ secrets.VENDORING_POSTGRES_PASSWORD }}
+          STACK_SECRET_VENDORING_SECRET_SEAL_KEY: ${{ secrets.VENDORING_SECRET_SEAL_KEY }}
+          STACK_SECRET_VENDORING_STYTCH_PUBLIC_TOKEN: ${{ secrets.VENDORING_STYTCH_PUBLIC_TOKEN }}
+          STACK_SECRET_VENDORING_STYTCH_SECRET: ${{ secrets.VENDORING_STYTCH_SECRET }}
+          STACK_SECRET_VENDORING_WEBHOOK_SECRET_ROTATION_GRACE: ${{ secrets.VENDORING_WEBHOOK_SECRET_ROTATION_GRACE }}
+          STACK_SECRET_WALLET_ANCHOR_S3_ACCESS_KEY_ID: ${{ secrets.WALLET_ANCHOR_S3_ACCESS_KEY_ID }}
+          STACK_SECRET_WALLET_ANCHOR_S3_KMS_KEY_ID: ${{ secrets.WALLET_ANCHOR_S3_KMS_KEY_ID }}
+          STACK_SECRET_WALLET_ANCHOR_S3_SECRET_ACCESS_KEY: ${{ secrets.WALLET_ANCHOR_S3_SECRET_ACCESS_KEY }}
+          STACK_SECRET_WALLET_IDEMPOTENCY_HMAC_KEY: ${{ secrets.WALLET_IDEMPOTENCY_HMAC_KEY }}
+          STACK_SECRET_WALLET_POSTGRES_PASSWORD: ${{ secrets.WALLET_POSTGRES_PASSWORD }}
+          STACK_SECRET_WALLET_POSTGRES_PLATFORM_PASSWORD: ${{ secrets.WALLET_POSTGRES_PLATFORM_PASSWORD }}
+          STACK_SECRET_WALLET_POSTGRES_RECONCILER_PASSWORD: ${{ secrets.WALLET_POSTGRES_RECONCILER_PASSWORD }}
+          STACK_SECRET_WALLET_PRIVY_APP_SECRET: ${{ secrets.WALLET_PRIVY_APP_SECRET }}
+          STACK_SECRET_WALLET_PRIVY_AUTHORIZATION_KEY_ID: ${{ secrets.WALLET_PRIVY_AUTHORIZATION_KEY_ID }}
+          STACK_SECRET_WALLET_PRIVY_AUTHORIZATION_PRIVATE_KEY: ${{ secrets.WALLET_PRIVY_AUTHORIZATION_PRIVATE_KEY }}
+          STACK_SECRET_WALLET_SOLANA_RPC_URL: ${{ secrets.WALLET_SOLANA_RPC_URL }}
+          STACK_SECRET_WALLET_SQUADS_CREATE_KEY_SECRET: ${{ secrets.WALLET_SQUADS_CREATE_KEY_SECRET }}
           DEV_ISSUER_JWKS: ${{ vars.DEPLOY_DEV_ISSUER_JWKS }}
           MINIO_TLS_CERT: ${{ vars.DEPLOY_MINIO_TLS_CERT }}
           MINIO_CA_CERT: ${{ vars.DEPLOY_MINIO_CA_CERT }}
           MINIO_TLS_KEY: ${{ secrets.DEPLOY_MINIO_TLS_KEY }}
         run: |
           umask 077
-          jq -rn --argjson v "$VARS_JSON" --argjson s "$SECRETS_JSON" -f deploy/env-from-github.jq > .env
+          jq -rn --argjson v "$VARS_JSON" -f deploy/env-from-github.jq > .env
           printf 'UF_IMAGE_REGISTRY=%s\nUF_IMAGE_TAG=%s\nSERVICE_VERSION=%s\n' "${REGISTRY,,}" "$TAG" "$TAG" >> .env
           mkdir -p .dev/issuer .dev/minio/certs .dev/minio/ca
           printf '%s\n' "$DEV_ISSUER_JWKS" > .dev/issuer/jwks.json
