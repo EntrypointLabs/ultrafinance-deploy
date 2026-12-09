@@ -152,6 +152,13 @@ x-vendoring-env: &vendoring-env
   MARKET_POLICY_INTERVAL: ${VENDORING_MARKET_POLICY_INTERVAL}
   MARKET_POLICY_STALE_AFTER: ${VENDORING_MARKET_POLICY_STALE_AFTER}
   ROUTING_AUDIENCE: ${ROUTING_AUTH_AUDIENCE}
+  # Business check documents live in their own private bucket on the same object store as the ledger anchor.
+  DOCUMENTS_S3_BUCKET: ${VENDORING_DOCUMENTS_S3_BUCKET:-ultrafinance-business-documents}
+  DOCUMENTS_S3_REGION: ${WALLET_ANCHOR_S3_REGION:-us-east-1}
+  DOCUMENTS_S3_ENDPOINT: ${WALLET_ANCHOR_S3_ENDPOINT}
+  DOCUMENTS_S3_PATH_STYLE: ${WALLET_ANCHOR_S3_PATH_STYLE}
+  DOCUMENTS_S3_ACCESS_KEY_ID: ${WALLET_ANCHOR_S3_ACCESS_KEY_ID}
+  DOCUMENTS_S3_SECRET_ACCESS_KEY: ${WALLET_ANCHOR_S3_SECRET_ACCESS_KEY}
 
 x-wallet-env: &wallet-env
   <<: [*shared-env, *business-env]
@@ -493,7 +500,8 @@ services:
       timeout: 10s
       retries: 30
 
-  # Creates the anchor bucket once: versioning and Object Lock on, default retention in COMPLIANCE mode.
+  # Creates the anchor bucket once: versioning and Object Lock on, default retention in COMPLIANCE mode. Also creates
+  # the private bucket for business check documents, which has no anonymous access and encrypts what it stores.
   minio-setup:
     image: cgr.dev/chainguard/minio:latest
     entrypoint: ["sh", "-c"]
@@ -501,12 +509,16 @@ services:
       - >-
         mc alias set anchor https://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" --insecure &&
         mc mb --with-lock --ignore-existing anchor/"$$BUCKET" --insecure &&
-        mc retention set --default compliance "$${YEARS}y" anchor/"$$BUCKET" --insecure
+        mc retention set --default compliance "$${YEARS}y" anchor/"$$BUCKET" --insecure &&
+        mc mb --ignore-existing anchor/"$$DOCUMENTS_BUCKET" --insecure &&
+        mc anonymous set none anchor/"$$DOCUMENTS_BUCKET" --insecure &&
+        mc encrypt set sse-s3 anchor/"$$DOCUMENTS_BUCKET" --insecure
     environment:
       MINIO_ROOT_USER: ${WALLET_ANCHOR_S3_ACCESS_KEY_ID}
       MINIO_ROOT_PASSWORD: ${WALLET_ANCHOR_S3_SECRET_ACCESS_KEY}
       BUCKET: ${WALLET_ANCHOR_S3_BUCKET}
       YEARS: ${WALLET_ANCHOR_S3_RETENTION_YEARS:-1}
+      DOCUMENTS_BUCKET: ${VENDORING_DOCUMENTS_S3_BUCKET:-ultrafinance-business-documents}
     depends_on:
       minio:
         condition: service_healthy
@@ -579,11 +591,16 @@ services:
     network_mode: service:gateway
     environment:
       <<: *vendoring-env
+      SSL_CERT_DIR: /etc/ssl/certs:/minio-ca
+    volumes:
+      - ./.dev/minio/ca:/minio-ca:ro
     depends_on:
       gateway:
         condition: service_healthy
       redis-business:
         condition: service_healthy
+      minio-setup:
+        condition: service_completed_successfully
       migrate-wallet:
         condition: service_completed_successfully
 

@@ -15,6 +15,18 @@
 	}
 }
 
+# The same proxy for the one route that takes a file: a business check document of up to 5 MB, sent as base64 in JSON.
+(uf_upload_proxy) {
+	request_body {
+		max_size 8MB
+	}
+	reverse_proxy ultrafinance-gateway:{args[0]} {
+		header_up X-Forwarded-For {client_ip}
+		lb_try_duration 10s
+		lb_try_interval 500ms
+	}
+}
+
 (uf_headers) {
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -45,6 +57,11 @@ api.ultrafinance.xyz {
 	@wallet_customer path_regexp ^/v1/customers/[^/]+/(balance|allocations|deallocations)(/.*)?$
 	handle @wallet_customer {
 		import uf_proxy 8082
+	}
+
+	@document_upload path_regexp ^/console/v1/organizations/[^/]+/business-check/documents$
+	handle @document_upload {
+		import uf_upload_proxy 8081
 	}
 
 	handle {
