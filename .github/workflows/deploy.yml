@@ -1,13 +1,15 @@
-# Builds routing, vendoring and wallet from the main branches of the four Go repos, pushes them to GHCR, and runs the
-# stack on the VPS with deploy/compose.vps.yml. Runs on pushes to main here, on a "deploy" repository_dispatch from a
+# Builds routing, vendoring and wallet from the main branches of the four Go repos, and the staff admin from its repo,
+# pushes them to GHCR, and runs the stack on the VPS with deploy/compose.vps.yml. Runs on pushes to main here, on a "deploy" repository_dispatch from a
 # service repo's CI, or by hand.
 #
 # Repository settings this workflow needs (scripts/sync-github-env.sh writes all but the first five):
-#   secrets.KIT_TOKEN          read-only token (Contents: read) for the private kit, routing, vendoring and wallet repos.
+#   secrets.KIT_TOKEN          read-only token (Contents: read) for the private kit, routing, vendoring, wallet and admin repos.
 #   secrets.DEPLOY_SSH_KEY     private key of a deploy-only SSH key in the VPS user's authorized_keys.
 #   vars.DEPLOY_KNOWN_HOSTS    the VPS host keys (ssh-keyscan output).
 #   vars.DEPLOY_HOST           user@address of the VPS; while it is unset every run skips.
 #   vars.DEPLOY_DIR            optional, the stack's folder on the VPS; defaults to ultrafinance in the user's home.
+#   vars.DEPLOY_ADMIN_ALLOWED_IPS  space-separated addresses or CIDRs allowed on the staff admin host; unset locks it to all
+#                              (192.0.2.1, a documentation address no client has, so everyone gets 403).
 #   vars.DEPLOY_* / secrets.DEPLOY_MINIO_TLS_KEY   the dev issuer JWKS and MinIO TLS files; MinIO runs as another user, so
 #                              its files are world-readable and .dev itself is owner-only on the VPS.
 #   every other variable, and each secret the "Write .env" step lists as STACK_SECRET_*, becomes one line of the .env;
@@ -42,7 +44,7 @@ jobs:
       packages: write
     strategy:
       matrix:
-        service: [Ultrafinance-routing-service, ultrafinance-vendoring-service, ultrafinance-wallet-service]
+        service: [Ultrafinance-routing-service, ultrafinance-vendoring-service, ultrafinance-wallet-service, ultrafinance-admin]
     steps:
       - name: Check out kit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +74,14 @@ jobs:
           token: ${{ secrets.KIT_TOKEN }}
           path: ultrafinance-wallet-service
           persist-credentials: false
+      - name: Check out admin
+        if: matrix.service == 'ultrafinance-admin'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/ultrafinance-admin
+          token: ${{ secrets.KIT_TOKEN }}
+          path: ultrafinance-admin
+          persist-credentials: false
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -95,7 +105,7 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: ${{ matrix.service == 'ultrafinance-admin' && 'ultrafinance-admin' || '.' }}
           file: ${{ matrix.service }}/Dockerfile
           platforms: linux/amd64
           push: true
@@ -124,6 +134,7 @@ jobs:
       - name: Write .env and the dev files
         env:
           VARS_JSON: ${{ toJSON(vars) }}
+          STACK_SECRET_ADMIN_STYTCH_PUBLIC_TOKEN: ${{ secrets.ADMIN_STYTCH_PUBLIC_TOKEN }}
           STACK_SECRET_API_KEY_LAST_USED_EVERY: ${{ secrets.API_KEY_LAST_USED_EVERY }}
           STACK_SECRET_AUTH_LOCKOUT_KEY_FAILURES: ${{ secrets.AUTH_LOCKOUT_KEY_FAILURES }}
           STACK_SECRET_BUSINESS_POSTGRES_SUPERUSER_PASSWORD: ${{ secrets.BUSINESS_POSTGRES_SUPERUSER_PASSWORD }}
@@ -177,6 +188,21 @@ jobs:
           chmod 755 .dev/issuer .dev/minio .dev/minio/certs .dev/minio/ca
           chmod 644 .dev/issuer/jwks.json .dev/minio/certs/* .dev/minio/ca/ca.crt
           echo "wrote $(wc -l < .env) settings"
+
+      - name: Fill in the staff admin allowlist
+        env:
+          ALLOWED: ${{ vars.DEPLOY_ADMIN_ALLOWED_IPS }}
+        run: |
+          read -ra ips <<< "${ALLOWED:-192.0.2.1/32}"
+          for ip in "${ips[@]}"; do
+            if [[ ! $ip =~ ^[0-9A-Fa-f:.]+(/[0-9]{1,3})?$ ]]; then
+              echo "::error::DEPLOY_ADMIN_ALLOWED_IPS holds '$ip', which is not an address or CIDR"
+              exit 1
+            fi
+          done
+          sed -i "s|__ADMIN_ALLOWED_IPS__|${ips[*]}|" deploy/ultrafinance.caddy
+          if grep -q __ADMIN_ALLOWED_IPS__ deploy/ultrafinance.caddy; then echo "::error::the allowlist placeholder is still in the site"; exit 1; fi
+          echo "staff admin open to ${#ips[@]} address ranges"
 
       - name: Set up SSH
         env:

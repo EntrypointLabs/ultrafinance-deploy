@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Run on the VPS from the stack's folder by the deploy workflow, touching only routing, vendoring and wallet, never data.
-# Usage: bash deploy/apps.sh record | wait SECONDS | restore. record pins the images the apps run now, wait polls every
-# app's /healthz through the gateway until SECONDS pass, and restore puts the recorded images back.
+# Run on the VPS from the stack's folder by the deploy workflow, touching only routing, vendoring, wallet and the staff
+# admin, never data. Usage: bash deploy/apps.sh record | wait SECONDS | restore. record pins the images the apps run now,
+# wait polls every app's /healthz on the edge network until SECONDS pass, and restore puts the recorded images back.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-apps=(routing vendoring wallet)
-ports=(8080 8081 8082)
+apps=(routing vendoring wallet admin)
+targets=(ultrafinance-gateway:8080 ultrafinance-gateway:8081 ultrafinance-gateway:8082 ultrafinance-admin:8080)
 recorded=.previous-apps.yml
 
 # Runs docker compose with the VPS overlay and any arguments given.
@@ -28,17 +28,17 @@ record() {
   done
 }
 
-# Reports whether the app behind the gateway port answers its health check.
+# Reports whether the app at the given host:port on the edge network answers its health check.
 healthy() {
   docker run --rm --network "${UF_EDGE_NETWORK:-membrs-edge-production}" curlimages/curl:8.17.0 \
-    -fsS -o /dev/null "http://ultrafinance-gateway:$1/healthz" 2>/dev/null
+    -fsS -o /dev/null "http://$1/healthz" 2>/dev/null
 }
 
 # Waits until every app is healthy, failing with the apps' recent logs once the given seconds have passed.
 wait_healthy() {
   local deadline=$((SECONDS + $1)) i
   for i in "${!apps[@]}"; do
-    until healthy "${ports[$i]}"; do
+    until healthy "${targets[$i]}"; do
       if ((SECONDS >= deadline)); then
         echo "${apps[$i]} never became healthy" >&2
         compose logs --tail=80 "${apps[@]}" >&2

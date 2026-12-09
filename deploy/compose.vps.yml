@@ -1,7 +1,7 @@
 # VPS overlay for docker-compose.yml: run with `docker compose -f docker-compose.yml -f deploy/compose.vps.yml up -d`.
 # Pulls prebuilt images from GHCR (UF_IMAGE_REGISTRY, UF_IMAGE_TAG), publishes no host ports, joins the shared edge
 # Caddy's network, and caps every container so the whole stack stays within half the VPS (3 of 6 CPUs, ~5.5 of 11 GiB).
-# Budget: CPUs 0.75+0.2+0.2+0.2+0.2+0.1+0.55+0.35+0.35+0.1 = 3.0; memory about 4.8 GiB, migrations run one at a time.
+# Budget: CPUs 0.75+0.2+0.2+0.2+0.2+0.05+0.55+0.35+0.35+0.1+0.05 = 3.0; memory about 4.9 GiB, migrations run one at a time.
 
 x-logging: &logging
   logging:
@@ -97,8 +97,30 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs: ["/tmp:size=16m,noexec,nosuid"]
-    cpus: 0.1
+    cpus: 0.05
     mem_limit: 64m
+
+  # The staff admin's static files and /config.json (the staff Stytch project's public values). Only on the edge network,
+  # as ultrafinance-admin:8080 for the edge Caddy's staff host, which also sends its /api calls to the gateway.
+  admin:
+    <<: *logging
+    image: ${UF_IMAGE_REGISTRY}/ultrafinance-admin:${UF_IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      STYTCH_PUBLIC_TOKEN: ${ADMIN_STYTCH_PUBLIC_TOKEN:-}
+      STYTCH_ORGANIZATION_ID: ${ADMIN_STYTCH_ORGANIZATION_ID:-}
+      STYTCH_SSO_CONNECTION_ID: ${ADMIN_STYTCH_SSO_CONNECTION_ID:-}
+      STYTCH_SESSION_MINUTES: ${ADMIN_STYTCH_SESSION_MINUTES:-}
+    networks:
+      edge:
+        aliases: [ultrafinance-admin]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m,noexec,nosuid"]
+    cpus: 0.05
+    mem_limit: 48m
 
   vendoring:
     <<: [*logging, *go-hardening]

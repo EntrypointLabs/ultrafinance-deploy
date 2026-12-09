@@ -3,7 +3,10 @@
 # movements, payouts, treasury, signatures, fiat provider webhooks), vendoring (everything else); mcp.ultrafinance.xyz/mcp is vendoring's MCP,
 # and its /.well-known OAuth metadata and /oauth/* sign-in endpoints go to vendoring unchanged.
 # The upstreams listen inside the ultrafinance gateway container, reached on the edge network by its alias.
-# The staff routes (/admin) are never answered on the api host; mcp only passes /mcp and the OAuth paths.
+# admin.ultrafinance.xyz is the staff admin, open only to the addresses the deploy fills in from DEPLOY_ADMIN_ALLOWED_IPS
+# (403 for everyone else, matched on the connecting address since these hosts are not behind a CDN); it serves the admin
+# container and sends /api/vendoring and /api/wallet staff calls (/admin/v1) to the gateway. /admin is never answered on
+# api.ultrafinance.xyz and mcp only passes /mcp and the OAuth paths, so the staff routes are reachable only through the staff host.
 
 (uf_proxy) {
 	request_body {
@@ -85,5 +88,47 @@ mcp.ultrafinance.xyz {
 
 	handle {
 		respond 404
+	}
+}
+
+(uf_staff_api) {
+	handle_path {args[0]}/* {
+		header >Cache-Control no-store
+		@staff path /admin/v1/*
+		handle @staff {
+			import uf_proxy {args[1]}
+		}
+		handle {
+			respond 404
+		}
+	}
+}
+
+admin.ultrafinance.xyz {
+	import uf_headers
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.stytch.com; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		X-Frame-Options DENY
+		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Resource-Policy same-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		X-Robots-Tag "noindex, nofollow"
+	}
+
+	@staff_network remote_ip __ADMIN_ALLOWED_IPS__
+	handle @staff_network {
+		import uf_staff_api /api/vendoring 8081
+		import uf_staff_api /api/wallet 8082
+
+		handle {
+			@page not path /assets/*
+			header @page >Cache-Control no-store
+			encode zstd gzip
+			reverse_proxy ultrafinance-admin:8080
+		}
+	}
+
+	handle {
+		respond 403
 	}
 }
