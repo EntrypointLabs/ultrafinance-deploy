@@ -108,7 +108,7 @@ jobs:
     name: Deploy to the VPS
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
@@ -208,6 +208,7 @@ jobs:
             trap 'rm -rf \"\$DOCKER_CONFIG\"' EXIT
             docker login ghcr.io -u '$GHCR_USER' --password-stdin >/dev/null
             compose() { docker compose -f docker-compose.yml -f deploy/compose.vps.yml \"\$@\"; }
+            bash deploy/apps.sh record
             compose pull --quiet
             compose up -d --wait postgres-business postgres-routing redis-data redis-business minio
             for m in migrate-vendoring migrate-wallet migrate-routing; do compose run --rm -T --no-deps \$m; done
@@ -217,17 +218,16 @@ jobs:
         id: wait
         continue-on-error: true
         run: |
-          ssh vps 'for port in 8080 8081 8082; do
-            for i in $(seq 1 60); do
-              if docker run --rm --network membrs-edge-production curlimages/curl:8.17.0 -fsS -o /dev/null "http://ultrafinance-gateway:$port/healthz"; then
-                echo "port $port healthy"; continue 2
-              fi
-              sleep 5
-            done
-            echo "port $port never became healthy" >&2
-            cd "$HOME/'"$DEPLOY_DIR"'" && docker compose -f docker-compose.yml -f deploy/compose.vps.yml logs --tail=80 routing vendoring wallet >&2
-            exit 1
-          done'
+          # shellcheck disable=SC2029
+          ssh vps "cd '$DEPLOY_DIR' && bash deploy/apps.sh wait 300"
+
+      - name: Roll the apps back to their previous images
+        id: rollback
+        if: steps.wait.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          # shellcheck disable=SC2029
+          ssh vps "cd '$DEPLOY_DIR' && bash deploy/apps.sh restore && bash deploy/apps.sh wait 180"
 
       - name: Publish the edge Caddy site
         run: |
@@ -253,8 +253,14 @@ jobs:
 
       - name: Fail when a service never answered
         if: steps.wait.outcome == 'failure'
+        env:
+          ROLLBACK: ${{ steps.rollback.outcome }}
         run: |
-          echo "::error::A service never became healthy; the edge site is published for the others. See the wait step."
+          if [ "$ROLLBACK" = success ]; then
+            echo "::error::A service never became healthy, so the apps are back on their previous images. See the wait step."
+          else
+            echo "::error::A service never became healthy and the rollback did not bring the previous images back up. See the wait and rollback steps."
+          fi
           exit 1
 
       - name: Remove the SSH key
