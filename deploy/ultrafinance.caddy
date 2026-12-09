@@ -60,7 +60,7 @@ mcp.ultrafinance.xyz {
 		import uf_proxy 8081
 	}
 
-	@oauth path /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/* /.well-known/openid-configuration /oauth/authorize /oauth/token /oauth/register
+	@oauth path /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/* /.well-known/openid-configuration /oauth/authorize /oauth/token /oauth/register /oauth/revoke
 	handle @oauth {
 		import uf_proxy 8081
 	}
