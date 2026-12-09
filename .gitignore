@@ -12,3 +12,6 @@
 /ultrafinance-vendoring-service/
 /ultrafinance-wallet-service/
 .claude/settings.local.json
+
+# The hackathon technical video is served from the site, not kept in git.
+/technical.mp4
