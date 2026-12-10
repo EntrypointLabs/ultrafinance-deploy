@@ -1,8 +1,31 @@
-# UltraFinance local stack
+# ultrafinance-deploy
 
-One `docker compose` project runs every service with its databases: routing, vendoring, wallet, the console and the landing page.
+Runs the whole UltraFinance stack, locally with Docker Compose and in production on the VPS.
 
-## Start
+## About the Project
+
+One `docker compose` project runs every service with its databases: routing, vendoring, wallet, the console and the landing page. The same files, with an overlay, run the production stack on the VPS behind `api.ultrafinance.xyz` and `mcp.ultrafinance.xyz`.
+
+Built with Docker Compose, Postgres 18, Redis, Caddy and GitHub Actions.
+
+## Features
+
+- **One command up.** `make up` builds every image, runs the migrations in order and starts everything.
+- **Local secrets filled in.** `make env` generates every local-only secret with openssl.
+- **Separate databases.** Routing has its own Postgres; vendoring and wallet share the business one; data and business Redis are split.
+- **Dev token issuer.** A local ES256 issuer stands in for Stytch, so staff and user tokens work offline.
+- **Automatic deploys.** A green `main` build in any Go repo rebuilds the images and redeploys the VPS.
+
+## Getting Started
+
+### Prerequisites
+
+- Docker with Compose v2
+- `make` and `openssl`
+- The service repos checked out beside this one: `ultrafinance-kit`, `ultrafinance-routing-service`, `ultrafinance-vendoring-service`, `ultrafinance-wallet-service` and `ultrafinance-frontend`
+- Provider accounts for the features you need (see Provider Secrets below)
+
+### Installation
 
 ```sh
 make env          # copies .env.example to .env and fills every local-only secret with openssl
@@ -15,7 +38,7 @@ make down         # stops; add volumes with `docker compose down -v` to wipe the
 
 Other targets: `make migrate` runs only the migrations (vendoring, then wallet, then routing), `make build` builds the images, `make config` validates the compose file.
 
-### Provider secrets
+#### Provider Secrets
 
 `make env` leaves every external secret empty. Set the ones you need in `.env`:
 
@@ -31,13 +54,15 @@ Other targets: `make migrate` runs only the migrations (vendoring, then wallet, 
 
 Chains default to testnet: `WALLET_CHAIN_NETWORK=testnet` with Base Sepolia, Solana devnet and Hyperliquid testnet RPCs, and routing on the Hyperliquid testnet. Jupiter, Phoenix and World exist only on Solana mainnet, so routing reads mainnet for them.
 
-### How `.env` maps to the services
+#### How `.env` Maps to the Services
 
 Unprefixed names are shared. `ROUTING_<NAME>`, `VENDORING_<NAME>` and `WALLET_<NAME>` reach that service as `<NAME>`. The compose file sets the container wiring itself: database hosts, `HTTP_ADDR`, Redis addresses, `ROUTING_AUDIENCE` and `WALLET_AUDIENCE`.
 
 All services run with `GIN_MODE=debug` locally. Release mode would also need a real `ROUTING_JUPITER_FEE_OWNER`. Its other demands, `ROUTING_IDEMPOTENCY_HASH_KEY` and `VENDORING_ROUTING_URL`, are already set.
 
-## Ports
+## Usage
+
+### Ports
 
 | Host port | Service |
 | --- | --- |
@@ -54,7 +79,7 @@ All services run with `GIN_MODE=debug` locally. Release mode would also need a r
 
 If 8080, 8081 or 3000 is taken on your machine, set another host port in `.env` (for example `PORT_ROUTING=8180`, `PORT_VENDORING=8181`, `PORT_PLATFORM=3100`) and run `make up` again; when you move vendoring or the console, also change `VITE_API_URL`, `UF_APP_URL`, `VENDORING_CORS_ALLOWED_ORIGINS`, `VENDORING_WEBAUTHN_ORIGINS` and `VENDORING_CONSOLE_INVITE_URL` to the new ports. Every other port has its own `PORT_*` variable too.
 
-## Databases
+### Databases
 
 | Store | Used by | Holds |
 | --- | --- | --- |
@@ -75,7 +100,7 @@ The business database's logins are created on the first start of an empty volume
 
 Migrations run as one-shot containers in release order: vendoring, wallet, then routing.
 
-## Service-to-service auth
+### Service-to-service Auth
 
 Each service accepts JWKS and service URLs only over https, or over http on localhost. So routing, vendoring and wallet share the `gateway` container's network and call each other on `localhost:8080/8081/8082`.
 
@@ -99,7 +124,7 @@ The images are distroless and have no healthcheck command, so compose cannot wai
 
 `.env` and `.dev/` are git-ignored and excluded from every Docker build context.
 
-## VPS deploy
+### VPS Deploy
 
 `.github/workflows/deploy.yml` builds routing, vendoring and wallet from the main branches into GHCR and runs the stack on the VPS with `deploy/compose.vps.yml`. It runs on a push to main here, on each Go repo's green main build (a `deploy` dispatch), or by hand.
 
@@ -107,3 +132,15 @@ The images are distroless and have no healthcheck command, so compose cannot wai
 - **Traffic:** the VPS's shared edge Caddy (`/opt/membrs/caddy`) serves `deploy/ultrafinance.caddy`. `api.ultrafinance.xyz` splits `/v1` between routing, wallet and vendoring, and `mcp.ultrafinance.xyz/mcp` reaches vendoring's MCP. `/internal/*` is never public.
 - **Settings:** `./scripts/sync-github-env.sh` lays `deploy/vps.env` over `.env` and stores the result on the deploy repo, secrets as Actions secrets and the rest as variables. Empty values are skipped. Add `--dry-run` to list names only. The workflow turns them back into the VPS's `.env`.
 - **Setup by hand:** `KIT_TOKEN`, `DEPLOY_SSH_KEY`, `DEPLOY_HOST` and `DEPLOY_KNOWN_HOSTS` on the deploy repo, and `DEPLOY_DISPATCH_TOKEN` on each Go repo.
+
+## Contributing
+
+This is a private EntrypointLabs repository and does not take outside contributions.
+
+Team members push to `main`. Run `make config` to validate the compose file first. A push to `main` redeploys the VPS.
+
+## License
+
+Proprietary. Copyright (c) 2026 EntrypointLabs. All rights reserved.
+
+UltraFinance is a commercial product. You may not copy, modify, distribute or reuse this code, in whole or in part, without written permission from EntrypointLabs. See [LICENSE](LICENSE) for the full terms.
